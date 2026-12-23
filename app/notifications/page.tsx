@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { friendlyDataError } from "@/lib/data-errors";
+import { isValidUuid } from "@/lib/validation";
 
 type Notification = {
   id: string;
@@ -28,35 +31,50 @@ export default function NotificationsPage() {
     let active = true;
 
     async function loadNotifications() {
-      const {
-        data: { user },
-        error: authError,
-      } = await supabase.auth.getUser();
+      try {
+        const {
+          data: { user },
+          error: authError,
+        } = await supabase.auth.getUser();
 
-      if (!active) return;
+        if (!active) return;
 
-      if (authError || !user) {
-        router.replace("/login");
-        return;
+        if (authError || !user) {
+          router.replace("/login");
+          return;
+        }
+
+        setUserId(user.id);
+
+        const { data, error } = await supabase
+          .from("notifications")
+          .select(
+            "id, user_id, request_id, message_id, title, body, is_read, created_at"
+          )
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(100);
+
+        if (!active) return;
+
+        if (error) {
+          setErrorMessage(
+            friendlyDataError(error, "Unable to load notifications right now.")
+          );
+        } else {
+          setNotifications((data || []) as Notification[]);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMessage(
+            friendlyDataError(error, "Unable to load notifications right now.")
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
-
-      setUserId(user.id);
-
-      const { data, error } = await supabase
-        .from("notifications")
-        .select("*")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (!active) return;
-
-      if (error) {
-        setErrorMessage(error.message);
-      } else {
-        setNotifications(data || []);
-      }
-
-      setLoading(false);
     }
 
     void loadNotifications();
@@ -99,27 +117,47 @@ export default function NotificationsPage() {
   }, [userId]);
 
   async function markAsRead(id: string) {
-    const { error } = await supabase
-      .from("notifications")
-      .update({ is_read: true })
-      .eq("id", id);
+    if (!userId || !isValidUuid(id)) return false;
 
-    if (error) {
-      setErrorMessage(error.message);
+    try {
+      const { data, error } = await supabase
+        .from("notifications")
+        .update({ is_read: true })
+        .eq("id", id)
+        .eq("user_id", userId)
+        .select("id")
+        .maybeSingle();
+
+      if (error || !data) {
+        setErrorMessage(
+          friendlyDataError(
+            error,
+            "Unable to update this notification right now."
+          )
+        );
+        return false;
+      }
+
+      setNotifications((previous) =>
+        previous.map((item) =>
+          item.id === id ? { ...item, is_read: true } : item
+        )
+      );
+
+      return true;
+    } catch (error) {
+      setErrorMessage(
+        friendlyDataError(
+          error,
+          "Unable to update this notification right now."
+        )
+      );
       return false;
     }
-
-    setNotifications((previous) =>
-      previous.map((item) =>
-        item.id === id ? { ...item, is_read: true } : item
-      )
-    );
-
-    return true;
   }
 
   async function openNotification(item: Notification) {
-    if (!item.message_id) {
+    if (!isValidUuid(item.message_id)) {
       setErrorMessage("Chat message details are missing.");
       return;
     }
@@ -127,71 +165,77 @@ export default function NotificationsPage() {
     setOpeningId(item.id);
     setErrorMessage("");
 
-    const { data: message, error } = await supabase
-      .from("chat_messages")
-      .select("sender_id, receiver_id, request_id")
-      .eq("id", item.message_id)
-      .single();
+    try {
+      const { data: message, error } = await supabase
+        .from("chat_messages")
+        .select("sender_id, receiver_id, request_id")
+        .eq("id", item.message_id)
+        .single();
 
-    if (error || !message) {
-      setErrorMessage(error?.message || "Chat message not found.");
-      setOpeningId("");
-      return;
-    }
-
-    const otherUserId =
-      message.sender_id === userId
-        ? message.receiver_id
-        : message.sender_id;
-
-    const requestId = message.request_id || item.request_id;
-
-    if (!requestId || !otherUserId) {
-      setErrorMessage("Chat details are incomplete.");
-      setOpeningId("");
-      return;
-    }
-
-    if (!item.is_read) {
-      const success = await markAsRead(item.id);
-
-      if (!success) {
+      if (error || !message) {
+        setErrorMessage(
+          friendlyDataError(error, "Chat message could not be found.")
+        );
         setOpeningId("");
         return;
       }
-    }
 
-    router.push(
-      `/chat?request=${encodeURIComponent(requestId)}&user=${encodeURIComponent(otherUserId)}`
-    );
+      const otherUserId =
+        message.sender_id === userId
+          ? message.receiver_id
+          : message.sender_id;
+
+      const requestId = message.request_id || item.request_id;
+
+      if (!isValidUuid(requestId) || !isValidUuid(otherUserId)) {
+        setErrorMessage("Chat details are incomplete.");
+        setOpeningId("");
+        return;
+      }
+
+      if (!item.is_read) {
+        const success = await markAsRead(item.id);
+        if (!success) {
+          setOpeningId("");
+          return;
+        }
+      }
+
+      router.push(
+        `/chat?request=${encodeURIComponent(requestId)}&user=${encodeURIComponent(otherUserId)}`
+      );
+    } catch (error) {
+      setErrorMessage(
+        friendlyDataError(error, "Unable to open this notification right now.")
+      );
+      setOpeningId("");
+    }
   }
 
-  const unreadCount = notifications.filter(
-    (item) => !item.is_read
-  ).length;
+  const unreadCount = notifications.filter((item) => !item.is_read).length;
 
   return (
     <main className="min-h-screen bg-gray-50">
       <header className="border-b bg-white px-5 py-5">
-        <div className="mx-auto flex max-w-4xl items-center justify-between">
-          <a href="/" className="text-2xl font-bold text-emerald-700">
+        <div className="mx-auto flex max-w-4xl items-center justify-between gap-3">
+          <Link href="/" className="text-2xl font-bold text-emerald-700">
             Little<span className="text-gray-900">Help.</span>
-          </a>
+          </Link>
 
-          <a
+          <Link
             href="/dashboard"
-            className="rounded-xl border px-4 py-2 text-sm font-semibold"
+            className="rounded-xl border px-4 py-2 text-sm font-semibold hover:bg-gray-50"
           >
             Dashboard
-          </a>
+          </Link>
         </div>
       </header>
 
       <section className="mx-auto max-w-4xl px-4 py-10">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-3xl font-bold text-gray-900">
-              Notifications 🔔
+              Notifications <span aria-hidden="true">🔔</span>
             </h1>
 
             <p className="mt-2 text-gray-500">
@@ -205,20 +249,30 @@ export default function NotificationsPage() {
         </div>
 
         {loading && (
-          <p className="mt-10 text-center text-emerald-700">
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-10 text-center text-emerald-700"
+          >
             Loading notifications...
           </p>
         )}
 
         {errorMessage && (
-          <p className="mt-6 rounded-xl bg-red-50 p-4 text-red-700">
+          <p
+            role="alert"
+            aria-live="assertive"
+            className="mt-6 rounded-xl bg-red-50 p-4 text-red-700"
+          >
             {errorMessage}
           </p>
         )}
 
         {!loading && notifications.length === 0 && !errorMessage && (
           <div className="mt-10 rounded-2xl border bg-white p-10 text-center">
-            <div className="text-5xl">🔔</div>
+            <div aria-hidden="true" className="text-5xl">
+              🔔
+            </div>
 
             <h2 className="mt-4 text-xl font-bold text-gray-900">
               No Notifications Yet
@@ -235,9 +289,7 @@ export default function NotificationsPage() {
             <div
               key={item.id}
               className={`rounded-2xl border p-5 ${
-                item.is_read
-                  ? "bg-white"
-                  : "border-emerald-300 bg-emerald-50"
+                item.is_read ? "bg-white" : "border-emerald-300 bg-emerald-50"
               }`}
             >
               <div className="flex items-start justify-between gap-4">
@@ -248,21 +300,18 @@ export default function NotificationsPage() {
                   className="flex-1 text-left"
                 >
                   <h2 className="font-bold text-gray-900">
-                    🔔 {item.title}
+                    <span aria-hidden="true">🔔 </span>
+                    {item.title}
                   </h2>
 
-                  <p className="mt-2 text-sm text-gray-600">
-                    {item.body}
-                  </p>
+                  <p className="mt-2 text-sm text-gray-600">{item.body}</p>
 
-                  <p className="mt-3 text-xs text-gray-400">
+                  <p className="mt-3 text-xs text-gray-500">
                     {new Date(item.created_at).toLocaleString("en-IN")}
                   </p>
 
                   <p className="mt-3 text-sm font-bold text-emerald-700">
-                    {openingId === item.id
-                      ? "Opening Chat..."
-                      : "Open Chat →"}
+                    {openingId === item.id ? "Opening Chat..." : "Open Chat →"}
                   </p>
                 </button>
 
@@ -277,7 +326,7 @@ export default function NotificationsPage() {
                 )}
 
                 {item.is_read && (
-                  <span className="shrink-0 text-xs font-semibold text-gray-400">
+                  <span className="shrink-0 text-xs font-semibold text-gray-500">
                     Read ✓
                   </span>
                 )}

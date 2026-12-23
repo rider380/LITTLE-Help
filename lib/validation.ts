@@ -10,17 +10,38 @@ export const REQUEST_CATEGORIES = [
 
 export type UserRole = (typeof USER_ROLES)[number];
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value: string | null | undefined): value is string {
+  if (typeof value !== "string") return false;
+  return UUID_REGEX.test(value.trim());
+}
+
 export function normalizeEmail(value: string): string {
   return value.trim().toLowerCase();
 }
 
 export function isValidEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizeEmail(value));
+  const normalized = normalizeEmail(value);
+  if (normalized.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+}
+
+export function isValidPhone(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 7 || trimmed.length > 30) return false;
+  if (!/^[+\d(][\d\s()\-./]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
 }
 
 export function validatePassword(value: string): string | null {
   if (value.length < 8) {
     return "Password must be at least 8 characters long.";
+  }
+  if (value.length > 128) {
+    return "Password must be 128 characters or fewer.";
   }
   if (!/[a-z]/.test(value)) {
     return "Password must include at least one lowercase letter.";
@@ -52,6 +73,7 @@ export function validateRegistration(input: {
   if (!isValidEmail(input.email)) return "Please enter a valid email address.";
   if (input.phone.trim().length < 7) return "Please enter a valid phone number.";
   if (input.phone.trim().length > 30) return "Phone number must be 30 characters or fewer.";
+  if (!isValidPhone(input.phone)) return "Please enter a valid phone number.";
   if (input.country.trim().length < 2) return "Please enter your country.";
   if (input.country.trim().length > 100) return "Country must be 100 characters or fewer.";
   if (!USER_ROLES.includes(input.role as UserRole)) return "Please select a valid account role.";

@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { friendlyDataError } from "@/lib/data-errors";
 import NotificationBell from "@/app/components/NotificationBell";
 
 export default function DashboardPage() {
   const router = useRouter();
 
   const [loading, setLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [message, setMessage] = useState("");
 
   useEffect(() => {
@@ -17,8 +19,9 @@ export default function DashboardPage() {
 
     async function checkUser() {
       try {
-        const { data, error: authError } =
-          await supabase.auth.getUser();
+        const { data, error: authError } = await supabase.auth.getUser();
+
+        if (!active) return;
 
         if (authError || !data.user) {
           router.replace("/login");
@@ -34,7 +37,9 @@ export default function DashboardPage() {
         if (!active) return;
 
         if (error || !profile) {
-          setMessage("Unable to load account details.");
+          setMessage(
+            friendlyDataError(error, "Unable to load account details.")
+          );
           setLoading(false);
           return;
         }
@@ -61,9 +66,14 @@ export default function DashboardPage() {
 
         setMessage("Account role not recognized.");
         setLoading(false);
-      } catch {
+      } catch (error) {
         if (active) {
-          setMessage("Something went wrong. Please try again.");
+          setMessage(
+            friendlyDataError(
+              error,
+              "Something went wrong. Please try again."
+            )
+          );
           setLoading(false);
         }
       }
@@ -77,14 +87,37 @@ export default function DashboardPage() {
   }, [router]);
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    router.replace("/login");
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setMessage("");
+
+    try {
+      const { error } = await supabase.auth.signOut();
+      if (error) {
+        setMessage(
+          friendlyDataError(error, "Unable to sign out right now. Please try again.")
+        );
+        setLoggingOut(false);
+        return;
+      }
+      router.replace("/login");
+      router.refresh();
+    } catch (error) {
+      setMessage(
+        friendlyDataError(error, "Unable to sign out right now. Please try again.")
+      );
+      setLoggingOut(false);
+    }
   }
 
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
-        <p className="text-center text-base font-semibold text-emerald-700 sm:text-lg">
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-center text-base font-semibold text-emerald-700 sm:text-lg"
+        >
           Loading your dashboard...
         </p>
       </main>
@@ -94,10 +127,12 @@ export default function DashboardPage() {
   return (
     <main className="min-h-screen bg-gradient-to-br from-emerald-50 via-white to-blue-50 px-4 py-5 sm:px-6 sm:py-8">
       <div className="mx-auto w-full max-w-5xl">
-
         {/* Header */}
         <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-100 bg-white px-4 py-4 shadow-sm sm:px-6">
-          <Link href="/" className="text-2xl font-extrabold tracking-tight text-emerald-700 sm:text-3xl">
+          <Link
+            href="/"
+            className="text-2xl font-extrabold tracking-tight text-emerald-700 sm:text-3xl"
+          >
             Little<span className="text-gray-900">Help.</span>
           </Link>
 
@@ -105,10 +140,12 @@ export default function DashboardPage() {
             <NotificationBell />
 
             <button
+              type="button"
               onClick={handleLogout}
-              className="min-h-11 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-red-700 sm:px-5"
+              disabled={loggingOut}
+              className="min-h-11 rounded-xl bg-red-600 px-4 py-2 text-sm font-bold text-white transition hover:bg-red-700 disabled:opacity-60 sm:px-5"
             >
-              Logout
+              {loggingOut ? "Logging out..." : "Logout"}
             </button>
           </div>
         </header>
@@ -125,15 +162,18 @@ export default function DashboardPage() {
             </h1>
 
             <p className="mt-3 max-w-2xl text-sm leading-6 text-emerald-50 sm:text-base sm:leading-7">
-              Together, we can make the world a better place.
-              Every small act of kindness can create a big difference.
+              Together, we can make the world a better place. Every small act of
+              kindness can create a big difference.
             </p>
           </div>
 
           <div className="px-5 py-7 sm:px-10 sm:py-9">
-
             {message && (
-              <p className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">
+              <p
+                role="alert"
+                aria-live="assertive"
+                className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-700"
+              >
                 {message}
               </p>
             )}
@@ -150,12 +190,13 @@ export default function DashboardPage() {
 
             {/* Main Cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-
               <Link
                 href="/need-help"
                 className="group flex min-h-44 flex-col items-center justify-center rounded-2xl bg-emerald-700 p-6 text-center text-white shadow-sm transition hover:-translate-y-1 hover:bg-emerald-800 hover:shadow-lg"
               >
-                <span className="text-4xl sm:text-5xl">🆘</span>
+                <span aria-hidden="true" className="text-4xl sm:text-5xl">
+                  🆘
+                </span>
 
                 <h3 className="mt-4 text-lg font-extrabold sm:text-xl">
                   I Need Help
@@ -170,7 +211,9 @@ export default function DashboardPage() {
                 href="/helper"
                 className="group flex min-h-44 flex-col items-center justify-center rounded-2xl bg-blue-700 p-6 text-center text-white shadow-sm transition hover:-translate-y-1 hover:bg-blue-800 hover:shadow-lg"
               >
-                <span className="text-4xl sm:text-5xl">🤝</span>
+                <span aria-hidden="true" className="text-4xl sm:text-5xl">
+                  🤝
+                </span>
 
                 <h3 className="mt-4 text-lg font-extrabold sm:text-xl">
                   I Want to Help
@@ -180,38 +223,40 @@ export default function DashboardPage() {
                   Find people who need support
                 </p>
               </Link>
-
             </div>
 
             {/* Other Links */}
             <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-
               <Link
                 href="/my-requests"
                 className="flex min-h-14 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center text-sm font-bold text-emerald-800 transition hover:bg-emerald-100 sm:text-base"
               >
-                📋 My Help Requests
+                <span aria-hidden="true" className="mr-1.5">
+                  📋
+                </span>
+                My Help Requests
               </Link>
 
               <Link
                 href="/my-chats"
                 className="flex min-h-14 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-center text-sm font-bold text-blue-800 transition hover:bg-blue-100 sm:text-base"
               >
-                💬 My Chats
+                <span aria-hidden="true" className="mr-1.5">
+                  💬
+                </span>
+                My Chats
               </Link>
-
             </div>
-
           </div>
         </section>
 
         {/* Footer */}
         <footer className="px-3 py-7 text-center">
           <p className="text-sm font-medium text-gray-500">
-            Little Help — Together, We Make a Difference ❤️
+            Little Help — Together, We Make a Difference{" "}
+            <span aria-hidden="true">❤️</span>
           </p>
         </footer>
-
       </div>
     </main>
   );

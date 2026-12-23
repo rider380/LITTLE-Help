@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { friendlyDataError } from "@/lib/data-errors";
+import { isValidUuid } from "@/lib/validation";
 
 type HelpRequest = {
   id: string;
@@ -21,66 +24,112 @@ export default function AdminPage() {
 
   const [requests, setRequests] = useState<HelpRequest[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [message, setMessage] = useState("");
+  const [isError, setIsError] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    checkAdmin();
-  }, []);
-
-  async function checkAdmin() {
-    const { data, error } = await supabase.auth.getUser();
-
-    if (error || !data.user) {
-      router.replace("/login");
-      return;
-    }
-
-    const { data: profile, error: profileError } = await supabase
-      .from("profiles")
-      .select("is_admin")
-      .eq("id", data.user.id)
-      .single();
-
-    if (profileError) {
-      setMessage("Admin verification error: " + profileError.message);
-      setLoading(false);
-      return;
-    }
-
-    if (!profile?.is_admin) {
-      setMessage("Access denied. This account is not an administrator.");
-      setLoading(false);
-      return;
-    }
-
-    setIsAdmin(true);
-    await loadRequests();
-  }
-
-  async function loadRequests() {
+  const loadRequests = useCallback(async () => {
     setLoading(true);
 
-    const { data, error } = await supabase
-      .from("help_requests")
-      .select("*")
-      .order("created_at", { ascending: false });
+    try {
+      const { data, error } = await supabase
+        .from("help_requests")
+        .select(
+          "id, user_id, title, category, description, amount, location, status, created_at"
+        )
+        .order("created_at", { ascending: false })
+        .limit(200);
 
-    if (error) {
-      setMessage("Request loading error: " + error.message);
-    } else {
-      setRequests((data || []) as HelpRequest[]);
-      setMessage("");
+      if (error) {
+        setIsError(true);
+        setMessage(
+          friendlyDataError(error, "Unable to load help requests right now.")
+        );
+      } else {
+        setRequests((data || []) as HelpRequest[]);
+      }
+    } catch (error) {
+      setIsError(true);
+      setMessage(
+        friendlyDataError(error, "Unable to load help requests right now.")
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    async function checkAdmin() {
+      try {
+        const { data, error } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (error || !data.user) {
+          router.replace("/login");
+          return;
+        }
+
+        const { data: profile, error: profileError } = await supabase
+          .from("profiles")
+          .select("is_admin")
+          .eq("id", data.user.id)
+          .single();
+
+        if (!active) return;
+
+        if (profileError) {
+          setIsError(true);
+          setMessage(
+            friendlyDataError(
+              profileError,
+              "Unable to verify administrator access."
+            )
+          );
+          setLoading(false);
+          return;
+        }
+
+        if (profile?.is_admin !== true) {
+          setIsError(true);
+          setMessage("Access denied. This account is not an administrator.");
+          setLoading(false);
+          return;
+        }
+
+        setIsAdmin(true);
+        await loadRequests();
+      } catch (error) {
+        if (active) {
+          setIsError(true);
+          setMessage(
+            friendlyDataError(
+              error,
+              "Unable to verify administrator access."
+            )
+          );
+          setLoading(false);
+        }
+      }
     }
 
-    setLoading(false);
-  }
+    void checkAdmin();
+
+    return () => {
+      active = false;
+    };
+  }, [router, loadRequests]);
 
   async function updateStatus(
     id: string,
     status: "approved" | "rejected"
   ) {
+    if (!isValidUuid(id) || updatingId) return;
+
     const confirmed = window.confirm(
       `Are you sure you want to ${status} this request?`
     );
@@ -88,45 +137,69 @@ export default function AdminPage() {
     if (!confirmed) return;
 
     setUpdatingId(id);
+    setMessage("");
+    setIsError(false);
 
-    const { error } = await supabase
-      .from("help_requests")
-      .update({ status })
-      .eq("id", id);
+    try {
+      const { data, error } = await supabase
+        .from("help_requests")
+        .update({ status })
+        .eq("id", id)
+        .eq("status", "pending")
+        .select("id, status")
+        .maybeSingle();
 
-    setUpdatingId(null);
+      if (error || !data) {
+        setIsError(true);
+        setMessage(
+          friendlyDataError(
+            error,
+            "Unable to update this request. It may have already been reviewed or you lack permission."
+          )
+        );
+        return;
+      }
 
-    if (error) {
-      setMessage(error.message);
-      return;
+      setIsError(false);
+      setMessage(`Request successfully ${status}.`);
+      await loadRequests();
+    } catch (error) {
+      setIsError(true);
+      setMessage(
+        friendlyDataError(error, "Unable to update this request right now.")
+      );
+    } finally {
+      setUpdatingId(null);
     }
-
-    setMessage(`Request successfully ${status}.`);
-    await loadRequests();
   }
 
   async function handleLogout() {
-    await supabase.auth.signOut();
-    router.replace("/login");
-    router.refresh();
+    if (loggingOut) return;
+    setLoggingOut(true);
+
+    try {
+      await supabase.auth.signOut();
+      router.replace("/login");
+      router.refresh();
+    } catch (error) {
+      setIsError(true);
+      setMessage(friendlyDataError(error, "Unable to sign out right now."));
+      setLoggingOut(false);
+    }
   }
 
-  const pending = requests.filter(
-    (r) => r.status === "pending"
-  ).length;
-
-  const approved = requests.filter(
-    (r) => r.status === "approved"
-  ).length;
-
-  const rejected = requests.filter(
-    (r) => r.status === "rejected"
-  ).length;
+  const pending = requests.filter((r) => r.status === "pending").length;
+  const approved = requests.filter((r) => r.status === "approved").length;
+  const rejected = requests.filter((r) => r.status === "rejected").length;
 
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-gray-50">
-        <p className="text-lg font-semibold text-emerald-700">
+        <p
+          role="status"
+          aria-live="polite"
+          className="text-lg font-semibold text-emerald-700"
+        >
           Verifying Admin Account...
         </p>
       </main>
@@ -136,17 +209,20 @@ export default function AdminPage() {
   if (!isAdmin) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-gray-50 p-6">
-        <div className="max-w-lg rounded-2xl bg-white p-8 text-center shadow">
+        <div
+          role="alert"
+          className="max-w-lg rounded-2xl bg-white p-8 text-center shadow"
+        >
           <h1 className="text-2xl font-bold text-red-600">
             Admin Verification Failed
           </h1>
           <p className="mt-4 text-gray-600">{message}</p>
-          <button
-            onClick={() => router.push("/dashboard")}
-            className="mt-6 rounded-xl bg-emerald-700 px-6 py-3 text-white"
+          <Link
+            href="/dashboard"
+            className="mt-6 inline-block rounded-xl bg-emerald-700 px-6 py-3 font-semibold text-white hover:bg-emerald-800"
           >
             Back to Dashboard
-          </button>
+          </Link>
         </div>
       </main>
     );
@@ -156,23 +232,25 @@ export default function AdminPage() {
     <main className="min-h-screen bg-gray-50">
       <header className="border-b bg-white">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-5">
-          <a href="/" className="text-2xl font-bold text-emerald-700">
+          <Link href="/" className="text-2xl font-bold text-emerald-700">
             Little<span className="text-gray-900">Help.</span>
-          </a>
+          </Link>
 
           <div className="flex flex-wrap gap-3">
-            <button
-              onClick={() => router.push("/admin/interests")}
+            <Link
+              href="/admin/interests"
               className="rounded-xl bg-emerald-700 px-5 py-2 font-semibold text-white hover:bg-emerald-800"
             >
-              🤝 Helpers Interested
-            </button>
+              <span aria-hidden="true">🤝 </span>Helpers Interested
+            </Link>
 
             <button
+              type="button"
               onClick={handleLogout}
-              className="rounded-xl border border-red-200 px-5 py-2 font-semibold text-red-600 hover:bg-red-50"
+              disabled={loggingOut}
+              className="rounded-xl border border-red-200 px-5 py-2 font-semibold text-red-600 hover:bg-red-50 disabled:opacity-60"
             >
-              Logout
+              {loggingOut ? "Logging out..." : "Logout"}
             </button>
           </div>
         </div>
@@ -184,7 +262,7 @@ export default function AdminPage() {
         </p>
 
         <h1 className="mt-2 text-3xl font-bold text-gray-900 sm:text-4xl">
-          Welcome, Admin! 👋
+          Welcome, Admin! <span aria-hidden="true">👋</span>
         </h1>
 
         <p className="mt-3 text-gray-500">
@@ -193,30 +271,20 @@ export default function AdminPage() {
 
         <div className="mt-8 grid gap-5 sm:grid-cols-3">
           <div className="rounded-2xl bg-orange-50 p-6">
-            <p className="font-semibold text-orange-700">
-              Pending Requests
-            </p>
-            <p className="mt-2 text-3xl font-bold text-orange-900">
-              {pending}
-            </p>
+            <p className="font-semibold text-orange-700">Pending Requests</p>
+            <p className="mt-2 text-3xl font-bold text-orange-900">{pending}</p>
           </div>
 
           <div className="rounded-2xl bg-emerald-50 p-6">
-            <p className="font-semibold text-emerald-700">
-              Approved Requests
-            </p>
+            <p className="font-semibold text-emerald-700">Approved Requests</p>
             <p className="mt-2 text-3xl font-bold text-emerald-900">
               {approved}
             </p>
           </div>
 
           <div className="rounded-2xl bg-red-50 p-6">
-            <p className="font-semibold text-red-700">
-              Rejected Requests
-            </p>
-            <p className="mt-2 text-3xl font-bold text-red-900">
-              {rejected}
-            </p>
+            <p className="font-semibold text-red-700">Rejected Requests</p>
+            <p className="mt-2 text-3xl font-bold text-red-900">{rejected}</p>
           </div>
         </div>
 
@@ -226,7 +294,12 @@ export default function AdminPage() {
           </h2>
 
           <button
-            onClick={loadRequests}
+            type="button"
+            onClick={() => {
+              setMessage("");
+              setIsError(false);
+              void loadRequests();
+            }}
             className="rounded-xl border bg-white px-5 py-2 font-semibold hover:bg-gray-100"
           >
             Refresh
@@ -234,17 +307,25 @@ export default function AdminPage() {
         </div>
 
         {message && (
-          <div className="mt-5 rounded-xl bg-blue-50 p-4 text-blue-800">
+          <div
+            role={isError ? "alert" : "status"}
+            aria-live={isError ? "assertive" : "polite"}
+            className={`mt-5 rounded-xl p-4 ${
+              isError
+                ? "bg-red-50 text-red-700"
+                : "bg-emerald-50 text-emerald-800"
+            }`}
+          >
             {message}
           </div>
         )}
 
         {requests.length === 0 && (
           <div className="mt-8 rounded-2xl bg-white p-10 text-center shadow-sm">
-            <p className="text-4xl">📋</p>
-            <h3 className="mt-4 text-xl font-bold">
-              No Help Requests Found
-            </h3>
+            <p aria-hidden="true" className="text-4xl">
+              📋
+            </p>
+            <h3 className="mt-4 text-xl font-bold">No Help Requests Found</h3>
             <p className="mt-2 text-gray-500">
               Submitted requests will appear here.
             </p>
@@ -278,7 +359,7 @@ export default function AdminPage() {
 
               <div className="mt-6 grid gap-4 border-t pt-5 sm:grid-cols-3">
                 <div>
-                  <p className="text-xs text-gray-400">Amount Requested</p>
+                  <p className="text-xs text-gray-500">Amount Requested</p>
                   <p className="mt-1 font-semibold">
                     {request.amount !== null
                       ? `₹${Number(request.amount).toLocaleString("en-IN")}`
@@ -287,12 +368,12 @@ export default function AdminPage() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-gray-400">Location</p>
+                  <p className="text-xs text-gray-500">Location</p>
                   <p className="mt-1 font-semibold">{request.location}</p>
                 </div>
 
                 <div>
-                  <p className="text-xs text-gray-400">Submitted On</p>
+                  <p className="text-xs text-gray-500">Submitted On</p>
                   <p className="mt-1 font-semibold">
                     {new Date(request.created_at).toLocaleDateString("en-IN")}
                   </p>
@@ -302,7 +383,8 @@ export default function AdminPage() {
               {request.status === "pending" && (
                 <div className="mt-7 flex flex-wrap gap-3 border-t pt-6">
                   <button
-                    onClick={() => updateStatus(request.id, "approved")}
+                    type="button"
+                    onClick={() => void updateStatus(request.id, "approved")}
                     disabled={updatingId === request.id}
                     className="rounded-xl bg-emerald-700 px-6 py-3 font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
                   >
@@ -310,7 +392,8 @@ export default function AdminPage() {
                   </button>
 
                   <button
-                    onClick={() => updateStatus(request.id, "rejected")}
+                    type="button"
+                    onClick={() => void updateStatus(request.id, "rejected")}
                     disabled={updatingId === request.id}
                     className="rounded-xl bg-red-600 px-6 py-3 font-bold text-white hover:bg-red-700 disabled:opacity-50"
                   >
@@ -319,7 +402,7 @@ export default function AdminPage() {
                 </div>
               )}
 
-              <p className="mt-4 text-xs text-gray-400">
+              <p className="mt-4 text-xs text-gray-500">
                 Request ID: {request.id}
               </p>
             </article>
