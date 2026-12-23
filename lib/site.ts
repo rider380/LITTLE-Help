@@ -28,7 +28,11 @@ export function buildAuthRedirect(
     }
     base = new URL(configured.origin);
   } else {
-    base = new URL(browserOrigin);
+    const fallback = new URL(browserOrigin);
+    if (fallback.protocol !== "http:" && fallback.protocol !== "https:") {
+      throw new Error("Browser origin must use HTTP or HTTPS.");
+    }
+    base = new URL(fallback.origin);
   }
 
   return new URL(path, base).toString();

@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
+import { friendlyDataError } from "@/lib/data-errors";
+import { isValidUuid } from "@/lib/validation";
 import NotificationBell from "@/app/components/NotificationBell";
 
 type Helper = {
@@ -41,80 +44,124 @@ export default function MyRequestsPage() {
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
+    let active = true;
+
     async function loadRequests() {
-      const { data: authData, error: authError } =
-        await supabase.auth.getUser();
+      try {
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
 
-      if (authError || !authData.user) {
-        router.replace("/login");
-        return;
-      }
+        if (!active) return;
 
-      const { data: requestData, error: requestError } = await supabase
-        .from("help_requests")
-        .select("*")
-        .eq("user_id", authData.user.id)
-        .order("created_at", { ascending: false });
+        if (authError || !authData.user) {
+          router.replace("/login");
+          return;
+        }
 
-      if (requestError) {
-        setErrorMessage(requestError.message);
-        setLoading(false);
-        return;
-      }
+        const { data: requestData, error: requestError } = await supabase
+          .from("help_requests")
+          .select(
+            "id, title, category, description, amount, location, status, created_at"
+          )
+          .eq("user_id", authData.user.id)
+          .order("created_at", { ascending: false })
+          .limit(100);
 
-      const myRequests = requestData || [];
-      setRequests(myRequests);
+        if (!active) return;
 
-      if (myRequests.length === 0) {
-        setLoading(false);
-        return;
-      }
-
-      const requestIds = myRequests.map((item) => item.id);
-
-      const { data: interestData, error: interestError } = await supabase
-        .from("help_interests")
-        .select("id, request_id, helper_id, status, created_at")
-        .in("request_id", requestIds);
-
-      if (interestError) {
-        setErrorMessage(interestError.message);
-        setLoading(false);
-        return;
-      }
-
-      const myInterests = interestData || [];
-      setInterests(myInterests);
-
-      const helperIds = Array.from(
-        new Set(myInterests.map((item) => item.helper_id))
-      );
-
-      if (helperIds.length > 0) {
-        const { data: helperData, error: helperError } = await supabase
-          .from("profiles")
-          .select("id, full_name, country, role")
-          .in("id", helperIds);
-
-        if (helperError) {
-          setErrorMessage(helperError.message);
+        if (requestError) {
+          setErrorMessage(
+            friendlyDataError(
+              requestError,
+              "Unable to load your requests right now."
+            )
+          );
           setLoading(false);
           return;
         }
 
-        const helperMap: Record<string, Helper> = {};
+        const myRequests = (requestData || []) as HelpRequest[];
+        setRequests(myRequests);
 
-        (helperData || []).forEach((helper) => {
-          helperMap[helper.id] = helper;
-        });
+        if (myRequests.length === 0) {
+          setLoading(false);
+          return;
+        }
 
-        setHelpers(helperMap);
+        const requestIds = myRequests.map((item) => item.id);
+
+        const { data: interestData, error: interestError } = await supabase
+          .from("help_interests")
+          .select("id, request_id, helper_id, status, created_at")
+          .in("request_id", requestIds)
+          .order("created_at", { ascending: false })
+          .limit(200);
+
+        if (!active) return;
+
+        if (interestError) {
+          setErrorMessage(
+            friendlyDataError(
+              interestError,
+              "Unable to load helper interests right now."
+            )
+          );
+          setLoading(false);
+          return;
+        }
+
+        const myInterests = (interestData || []) as Interest[];
+        setInterests(myInterests);
+
+        const helperIds = Array.from(
+          new Set(myInterests.map((item) => item.helper_id))
+        );
+
+        if (helperIds.length > 0) {
+          const { data: helperData, error: helperError } = await supabase
+            .from("profiles")
+            .select("id, full_name, country, role")
+            .in("id", helperIds);
+
+          if (!active) return;
+
+          if (helperError) {
+            setErrorMessage(
+              friendlyDataError(
+                helperError,
+                "Unable to load helper profiles right now."
+              )
+            );
+            setLoading(false);
+            return;
+          }
+
+          const helperMap: Record<string, Helper> = {};
+
+          ((helperData || []) as Helper[]).forEach((helper) => {
+            helperMap[helper.id] = helper;
+          });
+
+          setHelpers(helperMap);
+        }
+      } catch (error) {
+        if (active) {
+          setErrorMessage(
+            friendlyDataError(error, "Unable to load your requests right now.")
+          );
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
       }
-
-      setLoading(false);
     }
 
-    loadRequests();
+    void loadRequests();
+
+    return () => {
+      active = false;
+    };
   }, [router]);
 
   function getStatusStyle(status: string) {
@@ -139,19 +186,19 @@ export default function MyRequestsPage() {
     <main className="min-h-screen bg-gray-50">
       <header className="border-b bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-5">
-          <a href="/" className="text-2xl font-bold text-emerald-700">
+          <Link href="/" className="text-2xl font-bold text-emerald-700">
             Little<span className="text-gray-900">Help.</span>
-          </a>
+          </Link>
 
           <div className="flex flex-wrap items-center gap-3">
             <NotificationBell />
 
-            <a
+            <Link
               href="/dashboard"
-              className="rounded-xl border px-4 py-2 text-sm font-semibold text-gray-700"
+              className="rounded-xl border px-4 py-2 text-sm font-semibold text-gray-700 hover:bg-gray-50"
             >
               Dashboard
-            </a>
+            </Link>
           </div>
         </div>
       </header>
@@ -170,20 +217,30 @@ export default function MyRequestsPage() {
         </p>
 
         {loading && (
-          <div className="mt-10 rounded-2xl bg-white p-8 text-center">
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-10 rounded-2xl bg-white p-8 text-center"
+          >
             Loading your requests...
           </div>
         )}
 
         {!loading && errorMessage && (
-          <div className="mt-10 rounded-2xl bg-red-50 p-6 text-red-700">
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="mt-10 rounded-2xl bg-red-50 p-6 text-red-700"
+          >
             {errorMessage}
           </div>
         )}
 
         {!loading && !errorMessage && requests.length === 0 && (
           <div className="mt-10 rounded-3xl bg-white p-10 text-center">
-            <div className="text-5xl">📋</div>
+            <div aria-hidden="true" className="text-5xl">
+              📋
+            </div>
 
             <h2 className="mt-5 text-xl font-bold">No Requests Yet</h2>
 
@@ -191,12 +248,12 @@ export default function MyRequestsPage() {
               You have not submitted any help requests yet.
             </p>
 
-            <a
+            <Link
               href="/need-help"
-              className="mt-7 inline-block rounded-xl bg-emerald-700 px-7 py-3 font-bold text-white"
+              className="mt-7 inline-block rounded-xl bg-emerald-700 px-7 py-3 font-bold text-white hover:bg-emerald-800"
             >
               Submit a Help Request →
-            </a>
+            </Link>
           </div>
         )}
 
@@ -248,9 +305,7 @@ export default function MyRequestsPage() {
 
                   <div className="mt-6 grid gap-4 border-t pt-5 sm:grid-cols-3">
                     <div>
-                      <p className="text-xs text-gray-400">
-                        Amount Requested
-                      </p>
+                      <p className="text-xs text-gray-500">Amount Requested</p>
 
                       <p className="mt-1 font-semibold text-gray-800">
                         {request.amount !== null
@@ -260,7 +315,7 @@ export default function MyRequestsPage() {
                     </div>
 
                     <div>
-                      <p className="text-xs text-gray-400">Location</p>
+                      <p className="text-xs text-gray-500">Location</p>
 
                       <p className="mt-1 font-semibold text-gray-800">
                         {request.location}
@@ -268,7 +323,7 @@ export default function MyRequestsPage() {
                     </div>
 
                     <div>
-                      <p className="text-xs text-gray-400">Submitted On</p>
+                      <p className="text-xs text-gray-500">Submitted On</p>
 
                       <p className="mt-1 font-semibold text-gray-800">
                         {new Date(request.created_at).toLocaleDateString(
@@ -281,7 +336,7 @@ export default function MyRequestsPage() {
                   <div className="mt-8 rounded-2xl border border-emerald-100 bg-emerald-50 p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <h3 className="text-lg font-bold text-emerald-900">
-                        🤝 Helpers Interested
+                        <span aria-hidden="true">🤝 </span>Helpers Interested
                       </h3>
 
                       <span className="rounded-full bg-white px-4 py-2 text-sm font-bold text-emerald-700">
@@ -297,6 +352,9 @@ export default function MyRequestsPage() {
                       <div className="mt-5 space-y-3">
                         {requestInterests.map((interest) => {
                           const helper = helpers[interest.helper_id];
+                          const canChat =
+                            isValidUuid(request.id) &&
+                            isValidUuid(interest.helper_id);
 
                           return (
                             <div
@@ -318,34 +376,38 @@ export default function MyRequestsPage() {
                                   : "I Want to Help"}
                               </p>
 
-                              <p className="mt-2 text-xs text-gray-400">
+                              <p className="mt-2 text-xs text-gray-500">
                                 Interested on:{" "}
                                 {new Date(
                                   interest.created_at
                                 ).toLocaleDateString("en-IN")}
                               </p>
 
-                              <span className="mt-3 inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
-                                {interest.status === "accepted"
-                                  ? "Accepted"
-                                  : interest.status === "rejected"
-                                    ? "Rejected"
-                                    : "Interest Submitted"}
-                              </span>
+                              <div className="mt-3 flex flex-wrap items-center gap-3">
+                                <span className="inline-block rounded-full bg-orange-100 px-3 py-1 text-xs font-semibold text-orange-700">
+                                  {interest.status === "accepted"
+                                    ? "Accepted"
+                                    : interest.status === "rejected"
+                                      ? "Rejected"
+                                      : "Interest Submitted"}
+                                </span>
 
-                              <a
-                                href={`/chat?request=${request.id}&user=${interest.helper_id}`}
-                                className="mt-4 inline-block rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-800"
-                              >
-                                💬 Chat Now
-                              </a>
+                                {canChat && (
+                                  <Link
+                                    href={`/chat?request=${encodeURIComponent(request.id)}&user=${encodeURIComponent(interest.helper_id)}`}
+                                    className="inline-block rounded-xl bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-800"
+                                  >
+                                    <span aria-hidden="true">💬 </span>Chat Now
+                                  </Link>
+                                )}
+                              </div>
                             </div>
                           );
                         })}
                       </div>
                     )}
 
-                    <p className="mt-4 text-xs text-gray-500">
+                    <p className="mt-4 text-xs text-gray-600">
                       Helper phone numbers are hidden to protect privacy.
                     </p>
                   </div>
@@ -353,12 +415,12 @@ export default function MyRequestsPage() {
               );
             })}
 
-            <a
+            <Link
               href="/need-help"
-              className="inline-block rounded-xl bg-emerald-700 px-7 py-3 font-bold text-white"
+              className="inline-block rounded-xl bg-emerald-700 px-7 py-3 font-bold text-white hover:bg-emerald-800"
             >
               + Submit Another Request
-            </a>
+            </Link>
           </div>
         )}
       </section>

@@ -1,23 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-
-const categories = [
-  "Food & Essentials",
-  "Medical Support",
-  "Education",
-  "Shelter & Housing",
-  "Clothing",
-  "Other Needs",
-];
+import { REQUEST_CATEGORIES, validateHelpRequest } from "@/lib/validation";
+import { friendlyDataError } from "@/lib/data-errors";
 
 export default function NeedHelpPage() {
   const router = useRouter();
 
+  const [checkingAuth, setCheckingAuth] = useState(true);
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("Food & Essentials");
+  const [category, setCategory] = useState<string>(REQUEST_CATEGORIES[0]);
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [location, setLocation] = useState("");
@@ -26,83 +21,151 @@ export default function NeedHelpPage() {
   const [isError, setIsError] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+
+    async function checkAuth() {
+      try {
+        const {
+          data: { user },
+          error,
+        } = await supabase.auth.getUser();
+
+        if (!active) return;
+
+        if (error || !user) {
+          router.replace("/login");
+          return;
+        }
+      } catch (error) {
+        if (!active) return;
+        setIsError(true);
+        setMessage(
+          friendlyDataError(
+            error,
+            "Unable to verify your session. Please try again."
+          )
+        );
+      } finally {
+        if (active) {
+          setCheckingAuth(false);
+        }
+      }
+    }
+
+    void checkAuth();
+
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (loading) return;
 
     setMessage("");
     setIsError(false);
 
-    if (description.trim().length < 20) {
-      setIsError(true);
-      setMessage("Description must contain at least 20 characters.");
-      return;
-    }
+    const validationError = validateHelpRequest({
+      title,
+      category,
+      description,
+      amount,
+      location,
+    });
 
-    if (amount && Number(amount) <= 0) {
+    if (validationError) {
       setIsError(true);
-      setMessage("Please enter a valid amount.");
+      setMessage(validationError);
       return;
     }
 
     setLoading(true);
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabase.auth.getUser();
+    try {
+      const {
+        data: { user },
+        error: authError,
+      } = await supabase.auth.getUser();
 
-    if (authError || !user) {
-      setLoading(false);
-      router.push("/login");
-      return;
-    }
+      if (authError || !user) {
+        router.push("/login");
+        return;
+      }
 
-    const { error } = await supabase.from("help_requests").insert({
-      user_id: user.id,
-      title: title.trim(),
-      category,
-      description: description.trim(),
-      amount: amount ? Number(amount) : null,
-      location: location.trim(),
-      status: "pending",
-    });
+      const { error } = await supabase.from("help_requests").insert({
+        user_id: user.id,
+        title: title.trim(),
+        category,
+        description: description.trim(),
+        amount: amount.trim() ? Number(amount) : null,
+        location: location.trim(),
+        status: "pending",
+      });
 
-    setLoading(false);
+      if (error) {
+        setIsError(true);
+        setMessage(
+          friendlyDataError(
+            error,
+            "Unable to submit your help request right now. Please try again."
+          )
+        );
+        return;
+      }
 
-    if (error) {
+      setMessage(
+        "Your help request has been submitted successfully. It is waiting for review."
+      );
+
+      setTitle("");
+      setCategory(REQUEST_CATEGORIES[0]);
+      setDescription("");
+      setAmount("");
+      setLocation("");
+    } catch (error) {
       setIsError(true);
-      setMessage(error.message);
-      return;
+      setMessage(
+        friendlyDataError(
+          error,
+          "Unable to submit your help request right now. Please try again."
+        )
+      );
+    } finally {
+      setLoading(false);
     }
+  }
 
-    setMessage(
-      "Your help request has been submitted successfully. It is waiting for review."
+  if (checkingAuth) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-gray-50 px-5">
+        <p
+          role="status"
+          aria-live="polite"
+          className="font-semibold text-emerald-700"
+        >
+          Verifying your account...
+        </p>
+      </main>
     );
-
-    setTitle("");
-    setCategory("Food & Essentials");
-    setDescription("");
-    setAmount("");
-    setLocation("");
   }
 
   return (
     <main className="min-h-screen bg-gray-50 px-5 py-12">
-
       <div className="mx-auto max-w-2xl">
-
-        <a
+        <Link
           href="/dashboard"
           className="font-semibold text-emerald-700 hover:underline"
         >
           ← Back to Dashboard
-        </a>
+        </Link>
 
         <div className="mt-6 rounded-3xl border border-gray-100 bg-white p-7 shadow-lg sm:p-10">
-
           <div className="text-center">
-
-            <div className="text-5xl">🤝</div>
+            <div aria-hidden="true" className="text-5xl">
+              🤝
+            </div>
 
             <h1 className="mt-5 text-3xl font-bold text-gray-900">
               Request Help
@@ -111,39 +174,51 @@ export default function NeedHelpPage() {
             <p className="mt-3 text-gray-500">
               Tell us what support you need. Our team will review your request.
             </p>
-
           </div>
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-6">
-
+          <form
+            noValidate
+            onSubmit={handleSubmit}
+            aria-busy={loading}
+            className="mt-8 space-y-6"
+          >
             <div>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
+              <label
+                htmlFor="request-title"
+                className="mb-2 block text-sm font-semibold text-gray-700"
+              >
                 Request Title
               </label>
 
               <input
+                id="request-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="Example: Need help for education"
                 required
+                minLength={3}
                 maxLength={150}
-                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+                className="min-h-12 w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
+              <label
+                htmlFor="request-category"
+                className="mb-2 block text-sm font-semibold text-gray-700"
+              >
                 Help Category
               </label>
 
               <select
+                id="request-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
                 required
-                className="w-full rounded-xl border border-gray-300 bg-white px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+                className="min-h-12 w-full rounded-xl border border-gray-300 bg-white px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               >
-                {categories.map((item) => (
+                {REQUEST_CATEGORIES.map((item) => (
                   <option key={item} value={item}>
                     {item}
                   </option>
@@ -152,11 +227,15 @@ export default function NeedHelpPage() {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
+              <label
+                htmlFor="request-description"
+                className="mb-2 block text-sm font-semibold text-gray-700"
+              >
                 Describe Your Need
               </label>
 
               <textarea
+                id="request-description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Explain why you need help and how it will be used..."
@@ -164,49 +243,64 @@ export default function NeedHelpPage() {
                 minLength={20}
                 maxLength={3000}
                 rows={5}
+                aria-describedby="request-description-help"
                 className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               />
 
-              <p className="mt-2 text-xs text-gray-400">
-                Minimum 20 characters.
+              <p
+                id="request-description-help"
+                className="mt-2 text-xs text-gray-500"
+              >
+                Minimum 20 characters ({description.trim().length}/3000).
               </p>
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
+              <label
+                htmlFor="request-amount"
+                className="mb-2 block text-sm font-semibold text-gray-700"
+              >
                 Amount Needed (INR) – Optional
               </label>
 
               <input
+                id="request-amount"
                 type="number"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="Example: 5000"
                 min="1"
+                max="1000000000"
                 step="0.01"
-                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+                className="min-h-12 w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               />
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-semibold text-gray-700">
+              <label
+                htmlFor="request-location"
+                className="mb-2 block text-sm font-semibold text-gray-700"
+              >
                 Your Location
               </label>
 
               <input
+                id="request-location"
                 type="text"
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
                 placeholder="City, State, Country"
                 required
+                minLength={2}
                 maxLength={200}
-                className="w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
+                className="min-h-12 w-full rounded-xl border border-gray-300 px-4 py-3 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100"
               />
             </div>
 
             {message && (
               <div
-                role="status"
+                role={isError ? "alert" : "status"}
+                aria-live={isError ? "assertive" : "polite"}
                 className={
                   isError
                     ? "rounded-xl bg-red-50 p-4 text-sm text-red-700"
@@ -220,21 +314,17 @@ export default function NeedHelpPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-xl bg-emerald-700 py-4 font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="min-h-12 w-full rounded-xl bg-emerald-700 py-4 font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {loading ? "Submitting..." : "Submit Help Request →"}
             </button>
-
           </form>
 
-          <p className="mt-6 text-center text-xs leading-5 text-gray-400">
+          <p className="mt-6 text-center text-xs leading-5 text-gray-500">
             Your request will remain pending until it is reviewed and approved.
           </p>
-
         </div>
-
       </div>
-
     </main>
   );
 }

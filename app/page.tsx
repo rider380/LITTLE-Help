@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 const categories = [
   {
     icon: "🍲",
@@ -36,28 +38,45 @@ export default function Home() {
     <main className="min-h-screen bg-white text-gray-900">
       {/* Navigation */}
       <header className="sticky top-0 z-50 border-b border-gray-100 bg-white/95 backdrop-blur">
-        <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-          <a href="#" className="text-2xl font-bold tracking-tight text-emerald-700">
+        <nav
+          aria-label="Primary"
+          className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-6 py-5"
+        >
+          <Link
+            href="/"
+            className="text-2xl font-bold tracking-tight text-emerald-700"
+          >
             Little<span className="text-gray-900">Help.</span>
-          </a>
+          </Link>
 
           <div className="hidden items-center gap-8 text-sm font-medium md:flex">
-            <a href="#about" className="hover:text-emerald-700">About Us</a>
-            <a href="#categories" className="hover:text-emerald-700">Categories</a>
-            <a href="#how-it-works" className="hover:text-emerald-700">How It Works</a>
-            <a href="#contact" className="hover:text-emerald-700">Contact</a>
+            <a href="#about" className="hover:text-emerald-700">
+              About Us
+            </a>
+            <a href="#categories" className="hover:text-emerald-700">
+              Categories
+            </a>
+            <a href="#how-it-works" className="hover:text-emerald-700">
+              How It Works
+            </a>
+            <a href="#contact" className="hover:text-emerald-700">
+              Contact
+            </a>
           </div>
 
           <div className="flex items-center gap-3">
-            <a href="/login" className="hidden text-sm font-semibold sm:block">
+            <Link
+              href="/login"
+              className="text-sm font-semibold hover:text-emerald-700"
+            >
               Login
-            </a>
-            <a
+            </Link>
+            <Link
               href="/register"
               className="rounded-full bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
             >
               Join Us
-            </a>
+            </Link>
           </div>
         </nav>
       </header>
@@ -67,7 +86,7 @@ export default function Home() {
         <div className="mx-auto grid max-w-7xl items-center gap-12 px-6 py-24 md:grid-cols-2 md:py-32">
           <div>
             <span className="inline-block rounded-full bg-emerald-100 px-4 py-2 text-sm font-semibold text-emerald-800">
-              ❤️ Small Help. Big Difference.
+              <span aria-hidden="true">❤️ </span>Small Help. Big Difference.
             </span>
 
             <h1 className="mt-7 text-5xl font-bold leading-tight tracking-tight md:text-6xl">
@@ -76,17 +95,17 @@ export default function Home() {
             </h1>
 
             <p className="mt-6 max-w-lg text-lg leading-8 text-gray-600">
-              A little help from you can bring a big smile to someone.
-              Connect with people in need and make kindness reach everywhere.
+              A little help from you can bring a big smile to someone. Connect
+              with people in need and make kindness reach everywhere.
             </p>
 
             <div className="mt-9 flex flex-wrap gap-4">
-              <a
+              <Link
                 href="/register"
                 className="rounded-full bg-emerald-700 px-8 py-4 font-semibold text-white shadow-lg shadow-emerald-700/20 hover:bg-emerald-800"
               >
                 Start Helping →
-              </a>
+              </Link>
 
               <a
                 href="#about"
@@ -104,10 +123,14 @@ export default function Home() {
           <div className="relative">
             <div className="rounded-[2rem] bg-emerald-100 p-8 md:p-12">
               <div className="rounded-3xl bg-white p-8 text-center shadow-xl">
-                <div className="text-8xl">🤲</div>
-                <h2 className="mt-6 text-3xl font-bold">Be Someone's Hope</h2>
+                <div aria-hidden="true" className="text-8xl">
+                  🤲
+                </div>
+                <h2 className="mt-6 text-3xl font-bold">
+                  Be Someone&apos;s Hope
+                </h2>
                 <p className="mt-3 leading-7 text-gray-600">
-                  Your kindness can make someone's difficult day a little
+                  Your kindness can make someone&apos;s difficult day a little
                   brighter.
                 </p>
                 <div className="mt-8 rounded-2xl bg-orange-50 p-5">
@@ -134,9 +157,9 @@ export default function Home() {
             Kindness Has The Power To Change Lives
           </h2>
           <p className="mt-6 text-lg leading-8 text-gray-600">
-            Little Help is a platform built to connect people who need help
-            with people who are willing to help. We believe that no act of
-            kindness is ever too small.
+            Little Help is a platform built to connect people who need help with
+            people who are willing to help. We believe that no act of kindness
+            is ever too small.
           </p>
         </div>
       </section>
@@ -162,17 +185,19 @@ export default function Home() {
                 key={category.title}
                 className="rounded-3xl border border-gray-100 bg-white p-8 shadow-sm transition hover:-translate-y-1 hover:shadow-xl"
               >
-                <div className="text-5xl">{category.icon}</div>
+                <div aria-hidden="true" className="text-5xl">
+                  {category.icon}
+                </div>
                 <h3 className="mt-6 text-xl font-bold">{category.title}</h3>
                 <p className="mt-3 leading-7 text-gray-600">
                   {category.description}
                 </p>
-                <a
+                <Link
                   href="/register"
                   className="mt-6 inline-block font-semibold text-emerald-700 hover:text-emerald-900"
                 >
                   Help Now →
-                </a>
+                </Link>
               </div>
             ))}
           </div>
@@ -229,17 +254,20 @@ export default function Home() {
             Join Little Help and become part of a community where people care,
             share, and support one another.
           </p>
-          <a
+          <Link
             href="/register"
             className="mt-8 inline-block rounded-full bg-white px-8 py-4 font-bold text-emerald-800 hover:bg-emerald-50"
           >
             Join Little Help Today →
-          </a>
+          </Link>
         </div>
       </section>
 
       {/* Contact */}
-      <footer id="contact" className="border-t border-gray-100 bg-gray-950 px-6 py-14 text-white">
+      <footer
+        id="contact"
+        className="border-t border-gray-100 bg-gray-950 px-6 py-14 text-white"
+      >
         <div className="mx-auto flex max-w-7xl flex-col justify-between gap-8 md:flex-row">
           <div>
             <h2 className="text-3xl font-bold">
